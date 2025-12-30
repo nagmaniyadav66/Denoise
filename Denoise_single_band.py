@@ -1,37 +1,47 @@
 import numpy as np
 import rasterio
+import os
+import matplotlib.pyplot as plt
 from skimage.restoration import denoise_nl_means, estimate_sigma
-from qgis.core import QgsRasterLayer, QgsProject
 
 # -------------------------------------------------
-# 1. INPUT / OUTPUT PATHS
+# TRY IMPORTING QGIS (ONLY EXISTS INSIDE QGIS)
 # -------------------------------------------------
-input_path = r"C:/Users/Nagmani/SATRev/Notes/data/Images/MS1_colorbalance.tiff"
-output_path = r"C:/Users/Nagmani/SATRev/Notes/data/Images/MS1_denoised.tif"
+try:
+    from qgis.core import QgsRasterLayer, QgsProject
+    QGIS_AVAILABLE = True
+except ImportError:
+    QGIS_AVAILABLE = False
 
 # -------------------------------------------------
-# 2. READ IMAGE WITH GEO INFO
+# INPUT / OUTPUT PATHS
+# -------------------------------------------------
+input_path = r"C:/Users/Nagmani/SATRev/Notes/data/MS1_BGR/MS1_Blue.tiff"
+output_path = r"C:/Users/Nagmani/SATRev/Notes/data/MS1_BGR/MS1_Blue_denoised.tif"
+
+# -------------------------------------------------
+# READ IMAGE (SINGLE BAND)
 # -------------------------------------------------
 with rasterio.open(input_path) as src:
-    img = src.read(1).astype(np.float32)   # single band
+    img = src.read(1).astype(np.float32)
     profile = src.profile.copy()
 
 print("Image loaded:", img.shape)
 
 # -------------------------------------------------
-# 3. NORMALIZE IMAGE
+# NORMALIZE IMAGE
 # -------------------------------------------------
 img_min, img_max = img.min(), img.max()
 img_norm = (img - img_min) / (img_max - img_min)
 
 # -------------------------------------------------
-# 4. ESTIMATE NOISE SIGMA
+# ESTIMATE NOISE SIGMA
 # -------------------------------------------------
 sigma_est = estimate_sigma(img_norm, average_sigmas=True)
 print(f"Estimated noise sigma: {sigma_est:.6f}")
 
 # -------------------------------------------------
-# 5. NON-LOCAL MEANS DENOISING
+# NON-LOCAL MEANS DENOISING
 # -------------------------------------------------
 denoised_norm = denoise_nl_means(
     img_norm,
@@ -44,9 +54,10 @@ denoised_norm = denoise_nl_means(
 denoised = denoised_norm * (img_max - img_min) + img_min
 
 # -------------------------------------------------
-# 6. SAVE OUTPUT GEOTIFF
+# SAVE OUTPUT GEOTIFF
 # -------------------------------------------------
 profile.update(dtype=rasterio.float32, count=1)
+os.makedirs(os.path.dirname(output_path), exist_ok=True)
 
 with rasterio.open(output_path, "w", **profile) as dst:
     dst.write(denoised.astype(np.float32), 1)
@@ -54,21 +65,24 @@ with rasterio.open(output_path, "w", **profile) as dst:
 print("Denoised image saved:", output_path)
 
 # -------------------------------------------------
-# 7. LOAD BOTH RASTERS INTO QGIS
+# LOAD INTO QGIS (ONLY IF RUN INSIDE QGIS)
 # -------------------------------------------------
-input_layer = QgsRasterLayer(input_path, "Original Image")
-denoised_layer = QgsRasterLayer(output_path, "Denoised Image")
+if QGIS_AVAILABLE:
+    in_layer = QgsRasterLayer(input_path, "Original Blue Band")
+    out_layer = QgsRasterLayer(output_path, "Denoised Blue Band")
 
-if input_layer.isValid():
-    QgsProject.instance().addMapLayer(input_layer)
+    if in_layer.isValid():
+        QgsProject.instance().addMapLayer(in_layer)
 
-if denoised_layer.isValid():
-    QgsProject.instance().addMapLayer(denoised_layer)
+    if out_layer.isValid():
+        QgsProject.instance().addMapLayer(out_layer)
 
-print("Both layers loaded into QGIS")
+    print("Layers loaded into QGIS")
+else:
+    print("QGIS not available → skipping layer loading")
 
 # -------------------------------------------------
-# 8. SNR CALCULATION (OPTIONAL LOG)
+# SNR CALCULATION
 # -------------------------------------------------
 noise_before = img - np.mean(img)
 snr_before = 20 * np.log10(np.mean(img) / np.std(noise_before))
@@ -81,3 +95,44 @@ print("\n--- SNR RESULTS ---")
 print(f"SNR before denoising : {snr_before:.2f} dB")
 print(f"SNR after denoising  : {snr_after:.2f} dB")
 print(f"SNR improvement      : {snr_after - snr_before:.2f} dB")
+
+# -------------------------------------------------
+# BEFORE–AFTER DISPLAY
+# -------------------------------------------------
+plt.figure(figsize=(12, 5))
+
+plt.subplot(1, 2, 1)
+plt.title("Before (Original)")
+plt.imshow(img, cmap="gray")
+plt.colorbar(shrink=0.8)
+plt.axis("off")
+
+plt.subplot(1, 2, 2)
+plt.title("After (Denoised)")
+plt.imshow(denoised, cmap="gray")
+plt.colorbar(shrink=0.8)
+plt.axis("off")
+
+plt.tight_layout()
+plt.show()
+
+# -------------------------------------------------
+# OPTIONAL: SAVE BEFORE–AFTER IMAGE
+# -------------------------------------------------
+plt.figure(figsize=(12, 5))
+
+plt.subplot(1, 2, 1)
+plt.title("Before")
+plt.imshow(img, cmap="gray")
+plt.axis("off")
+
+plt.subplot(1, 2, 2)
+plt.title("After")
+plt.imshow(denoised, cmap="gray")
+plt.axis("off")
+
+plt.tight_layout()
+plt.savefig("before_after_denoise.png", dpi=300)
+plt.close()
+
+print("Before–after comparison saved as before_after_denoise.png")
